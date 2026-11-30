@@ -1,0 +1,116 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KhetiWeather - Farm weather alerts</title>
+<style>
+:root{--bg:#f4f8f4;--card:#fff;--fg:#12261a;--mut:#5b6f61;--line:#dbe7dd;--g:#16a34a;--g2:#0f766e;--ok:#15803d;--okb:#dcfce7;--warn:#a16207;--warnb:#fef3c7;--bad:#b91c1c;--badb:#fee2e2;--na:#475569;--nab:#e2e8f0}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1710;--card:#16241a;--fg:#e8f3ea;--mut:#9db3a2;--line:#27402d;--ok:#86efac;--okb:#14532d;--warn:#fde68a;--warnb:#58420a;--bad:#fecaca;--badb:#6b1d1d;--na:#cbd5e1;--nab:#334155}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}
+.top{background:linear-gradient(120deg,var(--g2),var(--g));color:#fff;padding:14px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.top b{font-size:19px;flex:1}
+.wrap{max-width:1050px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 2px 8px #0000000d}
+h2{margin:0 0 10px;font-size:17px}h3{margin:0;font-size:15px}.mut{color:var(--mut);font-size:13px}.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+button,select,input{font:inherit;border-radius:10px;border:1px solid var(--line);padding:9px 12px;background:var(--card);color:var(--fg)}input,select{width:100%;margin:4px 0 10px}
+button{cursor:pointer}.pri{background:var(--g);color:#fff;border:0;font-weight:600}.top button{background:#ffffff26;color:#fff;border:1px solid #ffffff55}
+.hero{text-align:center;padding:34px 16px;background:linear-gradient(135deg,#0f766e,#22c55e);color:#fff;border-radius:20px;margin-bottom:14px}.hero h1{margin:0 0 6px;font-size:28px}
+.tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}.tabs button.on{background:var(--g);color:#fff;border-color:var(--g)}
+.chip{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700}.ok{background:var(--okb);color:var(--ok)}.warn{background:var(--warnb);color:var(--warn)}.bad{background:var(--badb);color:var(--bad)}.na{background:var(--nab);color:var(--na)}
+.risk{border-left:6px solid var(--line)}.risk.ok{border-color:var(--g)}.risk.warn{border-color:#eab308}.risk.bad{border-color:#dc2626}.risk .ic{font-size:30px}
+.kpi{text-align:center}.kpi .n{font-size:32px;font-weight:800}.banner{border-radius:16px;padding:16px;font-size:17px;font-weight:600;margin-bottom:14px}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}.s{overflow-x:auto}svg{width:100%;height:auto}svg text{fill:var(--mut);font-size:10px}
+.tog{display:flex;gap:6px;flex-wrap:wrap}.tog button{padding:5px 10px;font-size:13px}.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:12px;z-index:9}
+</style></head><body>
+<div class="top"><b>🌾 KhetiWeather</b><span id="who"></span><button id="out" hidden onclick="logout()">Sign out</button></div>
+<div class="wrap" id="root"></div><div class="toast" id="toast" hidden></div>
+<script>
+const $=s=>document.querySelector(s);let T=null,ROLE=null,FID=null;
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;setTimeout(()=>t.hidden=true,3500)}
+async function api(p,o={}){const r=await fetch("/api/v1"+p,{method:o.method||"GET",headers:{"Content-Type":"application/json",...(T?{Authorization:"Bearer "+T}:{})},body:o.body?JSON.stringify(o.body):undefined});let j={};try{j=await r.json()}catch(e){}
+ if(!r.ok)throw new Error(j.error?.message||"Something went wrong");return j}
+const go=f=>f().catch(e=>toast(e.message));
+const LV={none:["ok","✅","All clear"],moderate:["warn","⚠️","Be ready"],high:["bad","🚨","Act soon"],critical:["bad","🚨","Act now"],insufficient_data:["na","❔","Not enough data"],not_monitored:["na","🚫","Not available in your area"],not_applicable:["na","➖","Not for your crop"],good:["ok","✅","Good time"],marginal:["warn","⚠️","Okay, take care"],poor:["bad","⛔","Poor time"]};
+const HZ={frost:["❄️","Frost","Very cold night that can harm crops"],heat:["🔥","Heat","Very hot hours that stress crops"],rain:["🌧️","Heavy rain","Rain that can flood fields or delay work"],hail:["🧊","Hail","Ice stones that can hurt crops (official warnings only)"],spray:["🧴","Spraying","Is the weather suitable? Always follow the product label"]};
+const hr=i=>new Date(i).toLocaleTimeString([], {hour:"numeric"});
+const when=(a,b)=>a?`${hr(a)} to ${hr(b)}`:"";
+const lvOf=r=>LV[["insufficient_data","not_monitored","not_applicable"].includes(r.status)?r.status:r.severity]||LV.none;
+
+/* ---------- charts (plain SVG) ---------- */
+function lineChart(vals,labs,color,unit,title){const W=560,H=200,p=34,mx=Math.max(...vals)+2,mn=Math.min(...vals)-2,x=i=>p+i*(W-2*p)/Math.max(vals.length-1,1),y=v=>H-p-(v-mn)/(mx-mn)*(H-2*p);
+ const pts=vals.map((v,i)=>x(i)+","+y(v)).join(" ");
+ return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}"><polygon points="${x(0)},${H-p} ${pts} ${x(vals.length-1)},${H-p}" fill="${color}" opacity=".15"/><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="3"/>`+
+ vals.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${color}"/><text x="${x(i)}" y="${y(v)-9}" text-anchor="middle">${v}${unit}</text><text x="${x(i)}" y="${H-12}" text-anchor="middle">${labs[i]}</text>`).join("")+`</svg>`}
+function bars(vals,labs,color,unit,title){const W=560,H=200,p=34,mx=Math.max(...vals,1),bw=(W-2*p)/vals.length-10;
+ return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">`+vals.map((v,i)=>{const h=v/mx*(H-2*p-10),X=p+i*(W-2*p)/vals.length;return `<rect x="${X}" y="${H-p-h}" width="${bw}" height="${h}" rx="5" fill="${color}"/><text x="${X+bw/2}" y="${H-p-h-5}" text-anchor="middle">${v}${unit}</text><text x="${X+bw/2}" y="${H-12}" text-anchor="middle">${labs[i]}</text>`}).join("")+`</svg>`}
+function hbars(items,title){const mx=Math.max(...items.map(i=>i[1]),1);return `<svg viewBox="0 0 560 ${items.length*34+6}" role="img" aria-label="${esc(title)}">`+items.map((it,i)=>`<text x="0" y="${i*34+22}">${esc(it[0])}</text><rect x="130" y="${i*34+8}" width="${it[1]/mx*380}" height="20" rx="5" fill="${it[2]}"/><text x="${136+it[1]/mx*380}" y="${i*34+23}">${it[1]}</text>`).join("")+`</svg>`}
+
+/* ---------- sign in / sign up ---------- */
+function authView(mode="in"){$("#who").textContent="";$("#out").hidden=true;
+ $("#root").innerHTML=`<div class="hero"><h1>Know about frost, heat, rain and hail before it hits your farm</h1><div>Free weather alerts for your own field, in simple words. Sign up in 1 minute.</div></div>
+ <div class="card" style="max-width:440px;margin:auto"><div class="tabs"><button class="${mode=="in"?"on":""}" onclick="authView('in')">Sign in</button><button class="${mode=="up"?"on":""}" onclick="authView('up')">New here? Create account</button></div>
+ ${mode=="in"?`<label>Phone number<input id="ph" inputmode="tel" placeholder="e.g. 9000000001"></label><label>Password<input id="pw" type="password"></label><button class="pri" style="width:100%" onclick="go(login)">Sign in</button>
+ <p class="mut">Demo logins: farmer <b>9000000001 / farmer1234</b> · admin <b>9000000002 / opsadmin123</b></p>`:
+ `<label>Your name<input id="nm" placeholder="Ramesh Kumar"></label><label>Phone number<input id="ph" inputmode="tel" placeholder="10-digit mobile number"></label><label>Choose a password (8+ characters)<input id="pw" type="password"></label>
+ <button class="pri" style="width:100%" onclick="go(register)">Create my account</button><div id="otp"></div>`}</div>`}
+async function login(){const r=await api("/auth/login",{method:"POST",body:{phone:$("#ph").value.trim(),password:$("#pw").value}});T=r.access_token;ROLE=r.role;start()}
+async function register(){const ph=$("#ph").value.trim(),pw=$("#pw").value;const r=await api("/auth/register",{method:"POST",body:{phone:ph,password:pw,name:$("#nm").value}});
+ $("#otp").innerHTML=`<hr><p><b>Step 2: Confirm your phone.</b><br><span class="mut">We sent a 6-digit code by SMS. (Demo mode: your code is <b>${esc(r.dev_otp||"sent")}</b>)</span></p><input id="code" inputmode="numeric" value="${esc(r.dev_otp||"")}"><button class="pri" style="width:100%" onclick="go(()=>verify('${esc(ph)}','${esc(pw)}'))">Confirm and continue</button>`}
+async function verify(ph,pw){await api("/auth/verify",{method:"POST",body:{phone:ph,code:$("#code").value.trim()}});const r=await api("/auth/login",{method:"POST",body:{phone:ph,password:pw}});T=r.access_token;ROLE=r.role;toast("Welcome! Now add your farm.");start()}
+function logout(){T=ROLE=FID=null;authView()}
+async function start(){const m=await api("/me");$("#who").textContent=(m.name||m.phone)+" · "+ROLE.replace("_"," ");$("#out").hidden=false;
+ if(ROLE=="farmer"){const f=await api("/farms");f.length?(FID=FID||f[0].id,farmer(f)):onboard()}else admin("overview")}
+
+/* ---------- farmer: add farm ---------- */
+function onboard(){$("#root").innerHTML=`<div class="card" style="max-width:520px;margin:auto"><h2>🌱 Add your farm</h2><p class="mut">We use your farm's location to give weather for your field, not just your district.</p>
+ <label>Farm name<input id="fn" value="My Field"></label><div class="grid"><label>Latitude<input id="la" value="12.9716"></label><label>Longitude<input id="lo" value="77.5946"></label></div>
+ <button onclick="loc()">📍 Use my current location</button><p></p><div class="grid"><label>Crop<select id="cr"><option>tomato<option>rice<option>wheat<option>grapes<option>other</select></label>
+ <label>Growth stage<select id="st"><option value="">I don't know<option>seedling<option>flowering<option>fruiting<option>harvest</select></label></div>
+ <label><input type="checkbox" id="sms" checked style="width:auto"> Send me SMS alerts (you can turn this off anytime)</label>
+ <button class="pri" style="width:100%" onclick="go(addFarm)">Save and show my weather</button></div>`}
+function loc(){navigator.geolocation?.getCurrentPosition(p=>{$("#la").value=p.coords.latitude.toFixed(4);$("#lo").value=p.coords.longitude.toFixed(4)},()=>toast("Could not get location. Type it in."))}
+async function addFarm(){const f=await api("/farms",{method:"POST",body:{name:$("#fn").value,lat:+$("#la").value,lon:+$("#lo").value,captured_via:"gps_or_manual"}});FID=f.id;
+ await api(`/farms/${f.id}/crop-profiles`,{method:"POST",body:{crop:$("#cr").value,stage:$("#st").value||null}});await api("/me/consents",{method:"PUT",body:{channel:"sms",granted:$("#sms").checked}});
+ await api("/dev/refresh",{method:"POST"}).catch(()=>{});start()}
+
+/* ---------- farmer dashboard ---------- */
+async function farmer(farms){const [fc,rk,al]=await Promise.all([api(`/farms/${FID}/forecast`),api(`/farms/${FID}/risks`),api(`/farms/${FID}/alerts`)]);
+ const farm=farms.find(f=>f.id==FID)||farms[0];
+ if(!fc.periods.length){$("#root").innerHTML=`<div class="card"><h2>No forecast yet for ${esc(farm.name)}</h2><button class="pri" onclick="go(async()=>{await api('/dev/refresh',{method:'POST'});start()})">Get my first forecast</button></div>`;return}
+ const hot=rk.risks.filter(r=>r.hazard!="spray"&&["moderate","high","critical"].includes(r.severity)),worst=hot.find(r=>["high","critical"].includes(r.severity))||hot[0];
+ const cls=worst?lvOf(worst)[0]:"ok",msg=worst?`${HZ[worst.hazard][0]} ${HZ[worst.hazard][1]} possible ${worst.valid_from?"between "+when(worst.valid_from,worst.valid_to):"soon"}. ${LV[worst.severity][2]}.`:"✅ No weather danger expected for your farm in the next 24 hours.";
+ const fr=fc.freshness,P=fc.periods,labs=P.map(p=>hr(p.valid_from)),t=P.map(p=>p.temp_c),r=P.map(p=>p.precip_mm);
+ $("#root").innerHTML=`<div class="banner ${cls}">${msg}<div class="mut" style="font-weight:400">${esc(farm.name)} · Data updated ${fr.age_minutes} min ago (${fr.status}) · Source: ${esc(fc.source.provider)}</div></div>
+ <div class="grid">${rk.risks.map(x=>{const l=lvOf(x),h=HZ[x.hazard];return `<div class="card risk ${l[0]}"><div style="display:flex;gap:10px;align-items:center"><span class="ic">${h[0]}</span><div><h3>${h[1]}</h3><span class="chip ${l[0]}">${l[1]} ${l[2]}</span></div></div>
+  <p class="mut">${x.valid_from&&x.severity!="none"?"When: "+when(x.valid_from,x.valid_to)+"<br>":""}${h[2]}</p></div>`}).join("")}</div>
+ <div class="grid"><div class="card"><h2>🌡️ Temperature, next 24 hours</h2>${lineChart(t,labs,"#ea580c","°","Temperature")}</div><div class="card"><h2>🌧️ Rain, next 24 hours</h2>${bars(r,labs,"#2563eb"," mm","Rainfall")}</div></div>
+ <div class="card"><h2>🔔 Your alerts</h2>${al.length?al.map(a=>{const l=LV[a.severity]||LV.none,h=HZ[a.hazard];return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)"><span>${h[0]}</span><b>${h[1]}</b><span class="chip ${l[0]}">${l[2]}</span><span class="mut" style="flex:1">${when(a.valid_from,a.valid_to)} · ${a.state}</span>
+  <button onclick="go(()=>act('${a.id}','acknowledge'))">👍 I saw it</button><button onclick="go(()=>act('${a.id}','help-request'))">🙋 I need help</button></div>`}).join(""):'<p class="mut">No alerts. We will tell you here (and by SMS) if something changes.</p>'}</div>
+ <div class="card"><h2>🧪 Demo: try a weather scenario</h2><div class="tog">${["calm","frost","heat","rain","hail"].map(s=>`<button onclick="go(()=>scen('${s}'))">${{calm:"☀️ Calm",frost:"❄️ Frost",heat:"🔥 Heatwave",rain:"🌧️ Heavy rain",hail:"🧊 Hail warning"}[s]}</button>`).join("")}</div>
+ <p class="mut">Uses synthetic data only. ${esc(fc.disclaimer)}</p></div>`}
+async function act(id,a){await api(`/alerts/${id}/${a}`,{method:"POST"});toast("Done, thank you");}
+async function scen(s){await api("/dev/scenario",{method:"POST",body:{scenario:s}});await api("/dev/refresh",{method:"POST"});start()}
+
+/* ---------- admin dashboard ---------- */
+let TAB="overview";
+async function admin(tab){TAB=tab;const can=n=>(n=="audit")?["auditor","super_admin"].includes(ROLE):true;
+ const [al,nt,pv,ru]=await Promise.all([api("/admin/alerts").catch(()=>[]),api("/admin/notifications").catch(()=>[]),api("/admin/health/providers").catch(()=>[]),api("/admin/rules")]);
+ const au=can("audit")?await api("/admin/audit-events").catch(()=>[]):[];
+ const cnt=(a,k)=>a.reduce((m,x)=>(m[x[k]]=(m[x[k]]||0)+1,m),{}),act=al.filter(a=>["active","scheduled"].includes(a.state)),ns=cnt(nt,"status"),bad=(ns.failed||0),ok=pv[0]&&pv[0].status=="healthy";
+ const tabs=[["overview","📊 Overview"],["alerts","🔔 Alerts"],["messages","💬 Messages"],["rules","📐 Rules"],...(can("audit")?[["audit","📜 Audit log"]]:[])];
+ const attn=[ok?"✅ Weather data feed is healthy.":pv[0]?"⚠️ Weather data feed has a problem: "+esc(pv[0].last_error||""):"ℹ️ No weather data fetched yet. Press <b>Fetch weather &amp; send alerts</b>.",bad?`⚠️ ${bad} message(s) failed to send. Open <b>Messages</b> and press Retry.`:"✅ No failed messages.",act.length?`🔔 ${act.length} alert(s) are active right now.`:"✅ No active alerts."];
+ const body={overview:`<div class="grid"><div class="card kpi"><div class="n">${act.length}</div>Active alerts</div><div class="card kpi"><div class="n">${ns.sent||0}</div>SMS sent</div><div class="card kpi"><div class="n" style="color:${bad?"var(--bad)":"inherit"}">${bad}</div>Failed messages</div><div class="card kpi"><div class="n">${ok?"🟢":pv[0]?"🔴":"⚪"}</div>Weather feed</div></div>
+  <div class="card"><h2>What needs your attention</h2>${attn.map(x=>`<p>${x}</p>`).join("")}</div>
+  <div class="grid"><div class="card"><h2>Alerts by hazard</h2>${al.length?hbars(Object.entries(cnt(al,"hazard")).map(([k,v])=>[HZ[k]?HZ[k][1]:k,v,"#16a34a"]),"Alerts by hazard"):'<p class="mut">No alerts yet.</p>'}</div>
+  <div class="card"><h2>Message delivery</h2>${nt.length?hbars(Object.entries(ns).map(([k,v])=>[k,v,k=="failed"?"#dc2626":"#2563eb"]),"Messages by status"):'<p class="mut">No messages yet.</p>'}</div></div>`,
+  alerts:tbl(["Hazard","Level","When","Status"],al.map(a=>[(HZ[a.hazard]||[""])[0]+" "+a.hazard,`<span class="chip ${(LV[a.severity]||LV.none)[0]}">${(LV[a.severity]||LV.none)[2]}</span>`,when(a.valid_from,a.valid_to),a.state])),
+  messages:tbl(["Channel","Status","Tries","Note",""],nt.map(n=>[n.channel,`<span class="chip ${n.status=="failed"?"bad":n.status=="delivered"||n.status=="sent"?"ok":"na"}">${n.status}</span>`,n.retries,esc(n.detail||""),n.status=="failed"?`<button onclick="go(()=>retry('${n.id}'))">Retry</button>`:""])),
+  rules:tbl(["Hazard","Plain-language rule","Status",""],ru.map(r=>{const d=JSON.parse(r.definition);return [(HZ[r.hazard]||[""])[0]+" "+r.hazard+" v"+r.version,d.kind=="spray"?`Poor if wind ≥ ${d.poor_wind_kph} km/h or rain`:`Alert when ${d.metric=="temp_c"?"temperature":"rain per 3h"} is ${d.op=="lte"?"at or below":"at or above"} ${d.threshold} for ${d.min_hours}+ hours`,`<span class="chip ${r.status=="active"?"ok":"na"}">${r.status}</span>`,r.status=="draft"&&ROLE=="agronomy_reviewer"?`<button onclick="go(()=>approve('${r.id}'))">Approve</button>`:""]})),
+  audit:tbl(["When","Who","What","Why"],au.map(a=>[new Date(a.ts).toLocaleString(),esc(a.actor),esc(a.action),esc(a.reason||"")]))}[tab];
+ $("#root").innerHTML=`<div class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="pri" onclick="go(cycle)">▶ Fetch weather &amp; send alerts</button><button onclick="go(()=>emerg(true))">⏸ Pause non-critical SMS</button><button onclick="go(()=>emerg(false))">▶ Resume</button>
+ <span class="mut">Demo data:</span><select style="width:auto;margin:0" onchange="go(()=>scen2(this.value))">${["calm","frost","heat","rain","hail"].map(s=>`<option>${s}`).join("")}</select></div>
+ <div class="tabs">${tabs.map(t=>`<button class="${t[0]==tab?"on":""}" onclick="admin('${t[0]}')">${t[1]}</button>`).join("")}</div>${body}`}
+const tbl=(h,r)=>`<div class="card s"><table><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")||`<tr><td colspan=9 class="mut">Nothing here yet.</td></tr>`}</table></div>`;
+async function cycle(){const r=await api("/admin/run-cycle",{method:"POST"});toast(`Fetched ${r.ingested_cells} area(s), ${r.alerts_changed.length} alert change(s), ${r.sms_sent} SMS sent`);admin(TAB)}
+async function emerg(e){const reason=prompt("Reason (required, saved in audit log):");if(!reason)return;await api("/admin/emergency",{method:"POST",body:{enabled:e,reason}});toast(e?"Non-critical SMS paused":"SMS resumed");admin(TAB)}
+async function retry(id){await api(`/admin/notifications/${id}/retry`,{method:"POST"});toast("Will retry on next run");admin(TAB)}
+async function approve(id){const reason=prompt("Reason for approval:");if(reason){await api(`/admin/rules/${id}/approve`,{method:"POST",body:{reason}});admin(TAB)}}
+async function scen2(s){await api("/dev/scenario",{method:"POST",body:{scenario:s}});toast("Scenario: "+s+". Now press Fetch weather.")}
+authView();
+</script></body></html>
