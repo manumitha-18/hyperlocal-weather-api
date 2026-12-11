@@ -1,3 +1,4 @@
 Flask>=3.0
 PyJWT>=2.7
 gunicorn
+Flask-Cors>=4.0
